@@ -532,7 +532,7 @@ class connector {
      * JSON answer.
      *
      * @param provisioned_site $site The credentials provisioning produced.
-     * @param array<string, string> $contact The contact_name and contact_email of the
+     * @param string[] $contact The contact_name and contact_email of the
      *     administrator connecting the site. Empty when only the status is asked for.
      * @return connect_result
      */

@@ -53,9 +53,9 @@ class connect_form extends \moodleform {
     /**
      * Refuses a blank name and an address that is not an email address.
      *
-     * @param array<string, mixed> $data The submitted values.
-     * @param array<string, mixed> $files The submitted files, none here.
-     * @return array<string, string> Error message by field name.
+     * @param mixed[] $data The submitted values, by field name.
+     * @param mixed[] $files The submitted files, none here.
+     * @return string[] Error message by field name.
      */
     public function validation($data, $files): array {
         $errors = parent::validation($data, $files);
