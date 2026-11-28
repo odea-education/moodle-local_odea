@@ -25,8 +25,8 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'local_odea';
-$plugin->version   = 2026111800;
+$plugin->version   = 2026112800;
 $plugin->requires  = 2024100700; // Moodle 4.5 LTS.
 $plugin->supported = [405, 503]; // Moodle 4.5 LTS through 5.3.
-$plugin->maturity  = MATURITY_BETA;
-$plugin->release   = '0.2.7';
+$plugin->maturity  = MATURITY_STABLE;
+$plugin->release   = '0.2.8';

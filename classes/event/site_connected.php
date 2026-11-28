@@ -58,6 +58,25 @@ class site_connected extends \core\event\base {
     }
 
     /**
+     * Refuses an event without the status its description reads.
+     */
+    protected function validate_data(): void {
+        parent::validate_data();
+        if (!isset($this->other['status'])) {
+            throw new \coding_exception("The 'status' value must be set in other.");
+        }
+    }
+
+    /**
+     * Nothing in other refers to a record a restore would have to remap.
+     *
+     * @return bool
+     */
+    public static function get_other_mapping(): bool {
+        return false;
+    }
+
+    /**
      * Returns the connect page URL.
      *
      * @return moodle_url

@@ -22,7 +22,7 @@ use advanced_testcase;
 
 /**
  * Tests for the uninstall hook: everything provision_site() creates must be
- * gone afterwards.
+ * gone afterwards, and what it switched on must be off again.
  *
  * @package    local_odea
  * @copyright  2026 Mouseion (https://mouseion.com)
@@ -63,5 +63,113 @@ final class uninstall_test extends advanced_testcase {
         ]));
         $this->assertFalse($DB->record_exists('role', ['shortname' => 'odeaws']));
         $this->assertEquals(0, $DB->count_records('lti_types'));
+    }
+
+    /**
+     * A tool an administrator registered by hand for the same Odea address, and
+     * a role they made under the plugin's role name, are used by Connect and
+     * left in place by the uninstall hook.
+     *
+     * Verifies ODEA-MOODLE-42.
+     */
+    public function test_odea_moodle_42_uninstall_leaves_a_tool_and_a_role_made_by_hand(): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/lti/locallib.php');
+        $this->resetAfterTest();
+        $CFG->forced_plugin_settings['local_odea'] = ['baseurl' => 'https://backend.odea.example'];
+
+        $type = new \stdClass();
+        $type->state = LTI_TOOL_STATE_CONFIGURED;
+        $config = new \stdClass();
+        $config->lti_typename = 'Odea, registered by hand';
+        $config->lti_toolurl = 'https://backend.odea.example/lti/launch';
+        $config->lti_tooldomain = 'backend.odea.example';
+        $config->lti_ltiversion = LTI_VERSION_1P3;
+        $config->lti_coursevisible = LTI_COURSEVISIBLE_ACTIVITYCHOOSER;
+        $toolid = lti_add_type($type, $config);
+        $roleid = create_role('Made by hand', 'odeaws', '');
+
+        $site = (new connector())->provision_site();
+        $this->assertSame((string) $toolid, $site->toolid);
+
+        require_once($CFG->dirroot . '/local/odea/db/uninstall.php');
+        $this->assertTrue(xmldb_local_odea_uninstall());
+
+        $this->assertTrue($DB->record_exists('lti_types', ['id' => $toolid]));
+        $this->assertTrue($DB->record_exists('role', ['id' => $roleid]));
+        $this->assertFalse($DB->record_exists('external_services', ['shortname' => 'local_odea']));
+    }
+
+    /**
+     * Web services and REST, switched on by Connect, are off again after the
+     * uninstall hook when no other service is enabled.
+     *
+     * Verifies ODEA-MOODLE-62.
+     */
+    public function test_odea_moodle_62_uninstall_switches_off_the_web_services_connect_switched_on(): void {
+        global $CFG;
+        $this->resetAfterTest();
+        $CFG->forced_plugin_settings['local_odea'] = ['baseurl' => 'https://backend.odea.example'];
+        set_config('enablewebservices', 0);
+        set_config('enablemobilewebservice', 0);
+        set_config('webserviceprotocols', 'soap');
+        (new connector())->provision_site();
+        $this->assertNotEmpty($CFG->enablewebservices);
+
+        require_once($CFG->dirroot . '/local/odea/db/uninstall.php');
+        $this->assertTrue(xmldb_local_odea_uninstall());
+
+        $this->assertEmpty($CFG->enablewebservices);
+        $this->assertSame('soap', $CFG->webserviceprotocols);
+    }
+
+    /**
+     * Web services and REST that were already on before Connect stay on.
+     *
+     * Verifies ODEA-MOODLE-63.
+     */
+    public function test_odea_moodle_63_uninstall_leaves_web_services_that_were_on_before(): void {
+        global $CFG;
+        $this->resetAfterTest();
+        $CFG->forced_plugin_settings['local_odea'] = ['baseurl' => 'https://backend.odea.example'];
+        set_config('enablewebservices', 1);
+        set_config('webserviceprotocols', 'rest');
+        (new connector())->provision_site();
+
+        require_once($CFG->dirroot . '/local/odea/db/uninstall.php');
+        $this->assertTrue(xmldb_local_odea_uninstall());
+
+        $this->assertNotEmpty($CFG->enablewebservices);
+        $this->assertSame('rest', $CFG->webserviceprotocols);
+    }
+
+    /**
+     * Web services and REST switched on by Connect stay on while another
+     * service is enabled.
+     *
+     * Verifies ODEA-MOODLE-63.
+     */
+    public function test_odea_moodle_63_uninstall_leaves_web_services_another_service_uses(): void {
+        global $CFG;
+        require_once($CFG->dirroot . '/webservice/lib.php');
+        $this->resetAfterTest();
+        $CFG->forced_plugin_settings['local_odea'] = ['baseurl' => 'https://backend.odea.example'];
+        set_config('enablewebservices', 0);
+        set_config('enablemobilewebservice', 0);
+        set_config('webserviceprotocols', '');
+        (new connector())->provision_site();
+        (new \webservice())->add_external_service((object) [
+            'name' => 'Another integration',
+            'enabled' => 1,
+            'restrictedusers' => 0,
+            'downloadfiles' => 0,
+            'uploadfiles' => 0,
+        ]);
+
+        require_once($CFG->dirroot . '/local/odea/db/uninstall.php');
+        $this->assertTrue(xmldb_local_odea_uninstall());
+
+        $this->assertNotEmpty($CFG->enablewebservices);
+        $this->assertContains('rest', explode(',', $CFG->webserviceprotocols));
     }
 }

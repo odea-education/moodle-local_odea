@@ -4,6 +4,7 @@
 // Not loaded by Moodle and not PHP an IDE should index, hence the extension.
 
 class moodle_exception extends \core\exception\moodle_exception {}
+class coding_exception extends \core\exception\coding_exception {}
 class moodle_url extends \core\url {}
 class html_writer extends \core\output\html_writer {}
 abstract class context extends \core\context {}

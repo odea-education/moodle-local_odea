@@ -26,14 +26,15 @@ use curl;
 use local_odea\event\site_connected;
 use local_odea\event\site_connection_failed;
 use moodle_exception;
+use moodle_url;
 use stdClass;
 
 /**
  * Provisions everything Odea needs on this Moodle site and reports the
  * connection to the Odea backend.
  *
- * One call to {@see connector::connect()} performs, in order: enable web
- * services + REST, enable the dedicated external service holding exactly the
+ * One call to {@see connector::connect()} performs, in order: check that Odea
+ * can reach this site, enable web services + REST, enable the dedicated external service holding exactly the
  * read functions Odea calls, create the service account and its role,
  * mint a permanent token, register Odea as an Active LTI 1.3 tool, and
  * report the result to the Odea backend. Every step is idempotent,
@@ -58,6 +59,24 @@ class connector {
 
     /** @var string Plugin config key holding the status Odea last answered with. */
     private const STATUS_CONFIG = 'status';
+
+    /** @var string Plugin config key holding when Odea last answered, as a Unix time. */
+    private const STATUS_TIME_CONFIG = 'statustime';
+
+    /** @var string The status stored when Odea refuses the site outright. Odea itself never answers it. */
+    public const STATUS_REFUSED = 'refused';
+
+    /** @var string Plugin config key holding the id of the LTI tool this plugin created. */
+    public const TOOL_CONFIG = 'toolid';
+
+    /** @var string Plugin config key holding the id of the role this plugin created. */
+    public const ROLE_CONFIG = 'roleid';
+
+    /** @var string Plugin config key set when this plugin switched web services on. */
+    public const ENABLED_WEBSERVICES_CONFIG = 'enabledwebservices';
+
+    /** @var string Plugin config key set when this plugin added REST to the enabled protocols. */
+    public const ENABLED_REST_CONFIG = 'enabledrest';
 
     /** @var int Seconds to wait for the Odea backend to answer the install report. */
     private const REPORT_TIMEOUT_SECONDS = 10;
@@ -108,8 +127,12 @@ class connector {
      */
     public function connect(string $contactname, string $contactemail): connect_result {
         try {
+            $this->require_connectable_site();
             $site = $this->provision_site();
-            $result = $this->report_to_odea($site, $contactname, $contactemail);
+            $result = $this->report_to_odea($site, [
+                'contact_name' => $contactname,
+                'contact_email' => $contactemail,
+            ]);
         } catch (moodle_exception $exception) {
             site_connection_failed::create([
                 'context' => context_system::instance(),
@@ -118,7 +141,7 @@ class connector {
             throw $exception;
         }
 
-        set_config(self::STATUS_CONFIG, $result->status, 'local_odea');
+        $this->store_status($result->status);
         site_connected::create([
             'context' => context_system::instance(),
             'other' => ['status' => $result->status],
@@ -127,9 +150,44 @@ class connector {
     }
 
     /**
+     * Asks Odea for this site's status again. Changes nothing on this site but
+     * the stored status, and sends no contact details.
+     *
+     * @return connect_result What the Odea backend answered.
+     */
+    public function check_status(): connect_result {
+        $site = $this->find_provisioned_site();
+        if ($site === null) {
+            // The page then offers the connect form again.
+            unset_config(self::STATUS_CONFIG, 'local_odea');
+            throw new moodle_exception('errornotprovisioned', 'local_odea');
+        }
+        try {
+            $result = $this->report_to_odea($site, []);
+        } catch (moodle_exception $exception) {
+            if ($exception->errorcode === 'errorrefused') {
+                // The site no longer waits for approval, so the page must stop saying it does.
+                $this->store_status(self::STATUS_REFUSED);
+            }
+            throw $exception;
+        }
+        $this->store_status($result->status);
+        return $result;
+    }
+
+    /**
+     * When Odea last answered a report from this site.
+     *
+     * @return int A Unix time, 0 when Odea never answered or answered before this was recorded.
+     */
+    public function last_status_time(): int {
+        return (int) get_config('local_odea', self::STATUS_TIME_CONFIG);
+    }
+
+    /**
      * The status Odea answered with the last time it accepted this site's report.
      *
-     * @return string "active", "pending", or "" when Odea never accepted a report.
+     * @return string "active", "pending", "refused", or "" when Odea never accepted a report.
      */
     public function last_status(): string {
         return (string) get_config('local_odea', self::STATUS_CONFIG);
@@ -148,10 +206,28 @@ class connector {
         $service = $this->enable_service();
         $serviceuser = $this->ensure_service_user();
         $this->ensure_role($serviceuser);
+        self::authorise_service_user((int) $service->id, (int) $serviceuser->id);
         $token = $this->ensure_token($service, $serviceuser);
         $toolid = $this->ensure_lti_tool();
 
         return new provisioned_site($token, $this->lti_client_id($toolid), (string) $toolid);
+    }
+
+    /**
+     * Lets the service account, and nobody else, call the service. The service is
+     * restricted to authorised users, so without this its own token is refused.
+     *
+     * @param int $serviceid The external_services id.
+     * @param int $userid The service account's id.
+     */
+    public static function authorise_service_user(int $serviceid, int $userid): void {
+        global $CFG, $DB;
+        $authorisation = ['externalserviceid' => $serviceid, 'userid' => $userid];
+        if ($DB->record_exists('external_services_users', $authorisation)) {
+            return;
+        }
+        require_once($CFG->dirroot . '/webservice/lib.php');
+        (new \webservice())->add_ws_authorised_user((object) $authorisation);
     }
 
     /**
@@ -184,18 +260,94 @@ class connector {
     }
 
     /**
+     * Stops before anything changes on a site Odea cannot reach: Odea fetches the
+     * site's LTI configuration and calls its web service at the root of a public
+     * HTTPS host.
+     */
+    private function require_connectable_site(): void {
+        global $CFG;
+        // Teachers add Odea as an External tool activity. With that module off they could not.
+        if (!array_key_exists('lti', \core\plugininfo\mod::get_enabled_plugins())) {
+            throw new moodle_exception('errorltidisabled', 'local_odea');
+        }
+        // Odea's own development and tests connect local sites to a local backend.
+        if (isset($CFG->forced_plugin_settings['local_odea']['baseurl'])) {
+            return;
+        }
+        $host = (string) parse_url($CFG->wwwroot, PHP_URL_HOST);
+        if (parse_url($CFG->wwwroot, PHP_URL_SCHEME) !== 'https') {
+            throw new moodle_exception('errornothttps', 'local_odea', '', $CFG->wwwroot);
+        }
+        if (trim((string) parse_url($CFG->wwwroot, PHP_URL_PATH), '/') !== '') {
+            throw new moodle_exception('errorsubdirectory', 'local_odea', '', $CFG->wwwroot);
+        }
+        if ($host === 'localhost' || (filter_var($host, FILTER_VALIDATE_IP) !== false && !ip_is_public($host))) {
+            throw new moodle_exception('errorprivatehost', 'local_odea', '', $CFG->wwwroot);
+        }
+    }
+
+    /**
+     * Stores what Odea answered, and when.
+     *
+     * @param string $status The status to show on the connect page.
+     */
+    private function store_status(string $status): void {
+        set_config(self::STATUS_CONFIG, $status, 'local_odea');
+        set_config(self::STATUS_TIME_CONFIG, time(), 'local_odea');
+    }
+
+    /**
+     * What an earlier Connect left on this site, read without changing anything.
+     *
+     * @return provisioned_site|null Null when the token or the tool is gone.
+     */
+    private function find_provisioned_site(): ?provisioned_site {
+        global $DB;
+        $serviceid = $DB->get_field('external_services', 'id', ['shortname' => self::SERVICE_SHORTNAME]);
+        if (!$serviceid) {
+            return null;
+        }
+        $token = $DB->get_field('external_tokens', 'token', ['externalserviceid' => $serviceid], IGNORE_MULTIPLE);
+        $toolid = $this->find_tool_id();
+        if (!$token || !$toolid) {
+            return null;
+        }
+        return new provisioned_site((string) $token, $this->lti_client_id($toolid), (string) $toolid);
+    }
+
+    /**
+     * The Odea tool on this site: the one this plugin created, or else one an
+     * administrator registered by hand for the same Odea backend.
+     *
+     * @return int The lti_types id, 0 when there is none.
+     */
+    private function find_tool_id(): int {
+        global $DB;
+        $created = (int) get_config('local_odea', self::TOOL_CONFIG);
+        if ($created && $DB->record_exists('lti_types', ['id' => $created])) {
+            return $created;
+        }
+        // The baseurl column is text and Moodle DML forbids equality on text —
+        // tooldomain (varchar) identifies the same tool.
+        return (int) $DB->get_field('lti_types', 'id', ['tooldomain' => $this->tool_domain()], IGNORE_MULTIPLE);
+    }
+
+    /**
      * Enables web services and the REST protocol site-wide. Each change is
-     * written to the config changes report, which set_config() only does when asked.
+     * written to the config changes report, which set_config() only does when asked,
+     * and remembered, so uninstalling can undo what this plugin switched on.
      */
     private function enable_webservices(): void {
         global $CFG;
         if (empty($CFG->enablewebservices)) {
             set_config('enablewebservices', 1, null, true);
+            set_config(self::ENABLED_WEBSERVICES_CONFIG, 1, 'local_odea');
         }
         $protocols = empty($CFG->webserviceprotocols) ? [] : explode(',', $CFG->webserviceprotocols);
         if (!in_array('rest', $protocols, true)) {
             $protocols[] = 'rest';
             set_config('webserviceprotocols', implode(',', $protocols), null, true);
+            set_config(self::ENABLED_REST_CONFIG, 1, 'local_odea');
         }
     }
 
@@ -242,7 +394,8 @@ class connector {
         $user->lastname = get_string('serviceuserlastname', 'local_odea');
         $user->email = 'noreply-odea-service@' . parse_url($CFG->wwwroot, PHP_URL_HOST);
         $user->password = generate_password(24);
-        $user->auth = 'manual';
+        // Refuses every login with a password. A token call does not go through it.
+        $user->auth = 'webservice';
         $user->confirmed = 1;
         $user->mnethostid = $CFG->mnet_localhost_id;
         // Moodle 5.3 deprecated user_create_user(); 4.5 to 5.2 have no replacement.
@@ -272,6 +425,7 @@ class connector {
                 get_string('roledescription', 'local_odea')
             );
             set_role_contextlevels($roleid, [CONTEXT_SYSTEM]);
+            set_config(self::ROLE_CONFIG, $roleid, 'local_odea');
         }
         foreach (self::ROLE_CAPABILITIES as $capability) {
             assign_capability($capability, CAP_ALLOW, $roleid, $context->id, true);
@@ -315,24 +469,23 @@ class connector {
 
     /**
      * Registers Odea as a site-wide, Active LTI 1.3 tool. Reuses the
-     * existing tool if one already points at this Odea backend.
+     * existing tool if one already points at this Odea backend. Only a tool
+     * created here is recorded as the plugin's own, so uninstalling leaves a
+     * tool an administrator registered by hand.
      *
      * @return int The lti_types id (the deployment id in launches).
      */
     private function ensure_lti_tool(): int {
-        global $CFG, $DB;
+        global $CFG;
         require_once($CFG->dirroot . '/mod/lti/locallib.php');
+
+        $existing = $this->find_tool_id();
+        if ($existing) {
+            return $existing;
+        }
 
         $base = $this->odea_base_url();
         $launchurl = $base . '/lti/launch';
-        $tooldomain = $this->tool_domain();
-
-        // The baseurl column is text and Moodle DML forbids equality on text —
-        // tooldomain (varchar) identifies the same tool.
-        $existing = $DB->get_record('lti_types', ['tooldomain' => $tooldomain], 'id');
-        if ($existing) {
-            return (int) $existing->id;
-        }
 
         $type = new stdClass();
         // CONFIGURED is what the admin UI calls Active: no pending review step.
@@ -342,7 +495,9 @@ class connector {
         $config->lti_typename = get_string('toolname', 'local_odea');
         $config->lti_description = get_string('tooldescription', 'local_odea');
         $config->lti_toolurl = $launchurl;
-        $config->lti_tooldomain = $tooldomain;
+        $config->lti_tooldomain = $this->tool_domain();
+        $config->lti_icon = (new moodle_url('/local/odea/pix/icon.svg'))->out(false);
+        $config->lti_secureicon = $config->lti_icon;
         $config->lti_ltiversion = LTI_VERSION_1P3;
         $config->lti_keytype = LTI_JWK_KEYSET;
         $config->lti_publickeyset = $base . '/lti/jwks';
@@ -355,7 +510,9 @@ class connector {
         $config->lti_sendemailaddr = 1;
         $config->lti_acceptgrades = 0;
 
-        return lti_add_type($type, $config);
+        $toolid = lti_add_type($type, $config);
+        set_config(self::TOOL_CONFIG, $toolid, 'local_odea');
+        return $toolid;
     }
 
     /**
@@ -375,15 +532,11 @@ class connector {
      * JSON answer.
      *
      * @param provisioned_site $site The credentials provisioning produced.
-     * @param string $contactname Name of the administrator running the install.
-     * @param string $contactemail Work email of that administrator.
+     * @param array<string, string> $contact The contact_name and contact_email of the
+     *     administrator connecting the site. Empty when only the status is asked for.
      * @return connect_result
      */
-    private function report_to_odea(
-        provisioned_site $site,
-        string $contactname,
-        string $contactemail
-    ): connect_result {
+    private function report_to_odea(provisioned_site $site, array $contact): connect_result {
         global $CFG;
         require_once($CFG->libdir . '/filelib.php');
 
@@ -396,10 +549,8 @@ class connector {
             'client_id' => $site->clientid,
             'deployment_id' => $site->toolid,
             'wstoken' => $site->wstoken,
-            'contact_name' => $contactname,
-            'contact_email' => $contactemail,
             'plugin_version' => (string) get_config('local_odea', 'version'),
-        ]), [
+        ] + $contact), [
             'CURLOPT_TIMEOUT' => self::REPORT_TIMEOUT_SECONDS,
             'CURLOPT_CONNECTTIMEOUT' => self::REPORT_CONNECT_TIMEOUT_SECONDS,
         ]);
@@ -431,7 +582,8 @@ class connector {
         }
         if ($httpcode >= 400) {
             throw new moodle_exception(
-                'errorgeneric',
+                // A 409 is Odea's answer about the site itself, not about this request.
+                $httpcode === 409 ? 'errorrefused' : 'errorgeneric',
                 'local_odea',
                 '',
                 (string) ($decoded['message'] ?? ('HTTP ' . $httpcode))

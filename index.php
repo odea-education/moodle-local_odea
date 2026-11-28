@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
 /**
- * The Odea connect page: one button that provisions everything.
+ * The Odea connect page: connects the site, and shows what Odea last answered.
  *
  * @package    local_odea
  * @copyright  2026 Mouseion (https://mouseion.com)
@@ -26,103 +26,107 @@ require(__DIR__ . '/../../config.php');
 require_once($CFG->libdir . '/adminlib.php');
 
 admin_externalpage_setup('local_odea');
+$PAGE->set_title(get_string('connectheading', 'local_odea'));
 
 $connector = new \local_odea\connector();
+$status = $connector->last_status();
+$ispending = $status === 'pending';
+$isprovisioned = $status !== '' || $connector->has_token();
 
-$message = '';
-$error = null;
-if (data_submitted() && confirm_sesskey()) {
-    $contactname = trim(required_param('contactname', PARAM_TEXT));
-    $contactemail = trim(required_param('contactemail', PARAM_EMAIL));
-    if ($contactname === '' || $contactemail === '') {
-        $error = get_string('errornocontact', 'local_odea');
-    } else {
-        try {
-            $message = $connector->connect($contactname, $contactemail)->message;
-        } catch (moodle_exception $exception) {
-            $error = $exception->getMessage();
+if ($ispending && optional_param('checkstatus', false, PARAM_BOOL)) {
+    require_sesskey();
+    try {
+        if ($connector->check_status()->status === 'pending') {
+            \core\notification::info(get_string('checkedstillpending', 'local_odea'));
         }
+    } catch (moodle_exception $exception) {
+        \core\notification::error(s($exception->getMessage()));
     }
+    redirect($PAGE->url);
 }
 
-$status = $connector->last_status();
+$form = new \local_odea\form\connect_form(null, [
+    'submitlabel' => get_string($isprovisioned ? 'reconnectbutton' : 'connectbutton', 'local_odea'),
+]);
+$form->set_data(['contactname' => fullname($USER), 'contactemail' => $USER->email]);
+
+$contact = $form->get_data();
+if ($contact) {
+    try {
+        $connector->connect(trim($contact->contactname), $contact->contactemail);
+        $connected = true;
+    } catch (moodle_exception $exception) {
+        $connected = false;
+        \core\notification::error(s($exception->getMessage()));
+    }
+    if ($connected) {
+        // The page reads the stored status after the redirect, so a reload cannot connect twice.
+        redirect($PAGE->url);
+    }
+    // A failed attempt stays on the form, with what was typed, and may have set the site up.
+    $isprovisioned = $connector->has_token();
+}
 
 echo $OUTPUT->header();
 echo $OUTPUT->heading(get_string('connectheading', 'local_odea'));
 
-if ($error !== null) {
-    echo $OUTPUT->notification(s($error), \core\output\notification::NOTIFY_ERROR, false);
-}
+$statustime = $connector->last_status_time();
 
-if ($status === 'active') {
-    echo $OUTPUT->notification(
-        get_string('statusactive', 'local_odea'),
-        \core\output\notification::NOTIFY_SUCCESS,
-        false
-    );
-    $buttonlabel = get_string('reconnectbutton', 'local_odea');
-} else if ($status !== '') {
+if ($ispending) {
     echo $OUTPUT->notification(
         get_string('statuspending', 'local_odea'),
         \core\output\notification::NOTIFY_INFO,
         false
     );
-    $buttonlabel = get_string('checkstatusbutton', 'local_odea');
-} else if ($connector->has_token()) {
-    // Set up here, but Odea never accepted the report. A failed attempt already says why.
-    if ($error === null) {
+    // Asking again needs no contact details, so the form is not shown here.
+    echo $OUTPUT->single_button(
+        new moodle_url($PAGE->url, ['checkstatus' => 1]),
+        get_string('checkstatusbutton', 'local_odea'),
+        'post',
+        ['type' => \core\output\single_button::BUTTON_PRIMARY]
+    );
+    if ($statustime) {
+        echo html_writer::tag('p', get_string('statuschecked', 'local_odea', userdate($statustime)));
+    }
+} else {
+    if ($status === 'active') {
+        echo $OUTPUT->notification(
+            get_string('statusactive', 'local_odea'),
+            \core\output\notification::NOTIFY_SUCCESS,
+            false
+        );
+    } else if ($status === \local_odea\connector::STATUS_REFUSED) {
+        echo $OUTPUT->notification(
+            get_string('statusrefused', 'local_odea'),
+            \core\output\notification::NOTIFY_WARNING,
+            false
+        );
+    } else if ($isprovisioned) {
+        // Set up here, but Odea never confirmed it, or answered something this release does not know.
         echo $OUTPUT->notification(
             get_string('statusunknown', 'local_odea'),
             \core\output\notification::NOTIFY_WARNING,
             false
         );
     }
-    $buttonlabel = get_string('reconnectbutton', 'local_odea');
-} else {
-    $buttonlabel = get_string('connectbutton', 'local_odea');
+
+    if ($statustime && $status !== '') {
+        echo html_writer::tag('p', get_string('statuschecked', 'local_odea', userdate($statustime)));
+    }
+
+    echo html_writer::tag('p', get_string('connectintro', 'local_odea'));
+    echo html_writer::alist([
+        get_string('connectstepwebservice', 'local_odea'),
+        get_string('connectstepaccount', 'local_odea'),
+        get_string('connectsteptool', 'local_odea'),
+        get_string('connectstepreport', 'local_odea'),
+    ]);
+    echo html_writer::tag(
+        'p',
+        get_string('connectdocs', 'local_odea', 'https://github.com/odea-education/moodle-local_odea#readme')
+    );
+
+    $form->display();
 }
-
-if ($message !== '') {
-    echo html_writer::tag('p', s($message));
-}
-
-echo html_writer::tag('p', get_string('connectintro', 'local_odea'));
-
-echo html_writer::start_tag('form', ['method' => 'post', 'action' => $PAGE->url->out(false)]);
-echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'sesskey', 'value' => sesskey()]);
-
-echo html_writer::start_div('form-group mb-3');
-echo html_writer::label(get_string('contactname', 'local_odea'), 'id_contactname');
-echo html_writer::empty_tag('input', [
-    'type' => 'text',
-    'id' => 'id_contactname',
-    'name' => 'contactname',
-    'class' => 'form-control',
-    'maxlength' => '255',
-    'required' => 'required',
-    'value' => fullname($USER),
-]);
-echo html_writer::end_div();
-
-echo html_writer::start_div('form-group mb-3');
-echo html_writer::label(get_string('contactemail', 'local_odea'), 'id_contactemail');
-echo html_writer::empty_tag('input', [
-    'type' => 'email',
-    'id' => 'id_contactemail',
-    'name' => 'contactemail',
-    'class' => 'form-control',
-    'maxlength' => '320',
-    'required' => 'required',
-    'value' => $USER->email,
-]);
-echo html_writer::div(get_string('contactemail_help', 'local_odea'), 'form-text text-muted');
-echo html_writer::end_div();
-
-echo html_writer::empty_tag('input', [
-    'type' => 'submit',
-    'class' => 'btn btn-primary',
-    'value' => $buttonlabel,
-]);
-echo html_writer::end_tag('form');
 
 echo $OUTPUT->footer();

@@ -275,4 +275,138 @@ final class connect_test extends advanced_testcase {
         }
         $this->assertDebuggingCalled();
     }
+
+    /**
+     * A site Odea cannot reach is refused before anything is set up on it: not
+     * over HTTPS, in a subdirectory, or on a host that is not public. A site at
+     * the root of a public HTTPS host connects.
+     *
+     * Verifies ODEA-MOODLE-49.
+     */
+    public function test_odea_moodle_49_connect_refuses_a_site_odea_cannot_reach_and_changes_nothing(): void {
+        global $CFG, $DB;
+        $this->resetAfterTest();
+        $connector = new connector();
+        $refused = [
+            'http://moodle.example.edu' => 'errornothttps',
+            'https://example.edu/moodle' => 'errorsubdirectory',
+            'https://localhost' => 'errorprivatehost',
+            'https://192.168.1.20' => 'errorprivatehost',
+        ];
+
+        foreach ($refused as $wwwroot => $errorcode) {
+            $CFG->wwwroot = $wwwroot;
+            try {
+                $connector->connect('Jane Admin', 'jane@school.example');
+                $this->fail('Expected a moodle_exception for ' . $wwwroot);
+            } catch (moodle_exception $exception) {
+                $this->assertSame($errorcode, $exception->errorcode);
+            }
+            $this->assertFalse($connector->has_token());
+            $this->assertFalse($DB->record_exists('user', ['username' => 'odea-service']));
+        }
+
+        $CFG->wwwroot = 'https://moodle.example.edu';
+        curl::mock_response(json_encode(['status' => 'pending', 'message' => '']));
+        $this->assertSame('pending', $connector->connect('Jane Admin', 'jane@school.example')->status);
+    }
+
+    /**
+     * Check status stores what Odea answers now, and is not a new connection:
+     * it creates nothing on the site and logs no connect.
+     *
+     * Verifies ODEA-MOODLE-50.
+     */
+    public function test_odea_moodle_50_check_status_stores_what_odea_answers(): void {
+        global $CFG, $DB;
+        $this->resetAfterTest();
+        $CFG->forced_plugin_settings['local_odea'] = ['baseurl' => 'https://backend.odea.example'];
+        $connector = new connector();
+        curl::mock_response(json_encode(['status' => 'pending', 'message' => '']));
+        $connector->connect('Jane Admin', 'jane@school.example');
+        $tokens = $DB->count_records('external_tokens');
+        $tools = $DB->count_records('lti_types');
+
+        curl::mock_response(json_encode(['status' => 'active', 'message' => '']));
+        $sink = $this->redirectEvents();
+        $result = $connector->check_status();
+        $events = $sink->get_events();
+        $sink->close();
+
+        $this->assertSame('active', $result->status);
+        $this->assertSame('active', $connector->last_status());
+        $this->assertSame($tokens, $DB->count_records('external_tokens'));
+        $this->assertSame($tools, $DB->count_records('lti_types'));
+        $this->assertCount(0, array_filter($events, fn ($event): bool => $event instanceof site_connected));
+    }
+
+    /**
+     * When the tool an earlier Connect registered is gone, Check status sends
+     * nothing, forgets the stored status and asks to connect again.
+     *
+     * Verifies ODEA-MOODLE-51.
+     */
+    public function test_odea_moodle_51_check_status_on_a_site_no_longer_set_up_asks_to_connect_again(): void {
+        global $CFG, $DB;
+        $this->resetAfterTest();
+        $CFG->forced_plugin_settings['local_odea'] = ['baseurl' => 'https://backend.odea.example'];
+        $connector = new connector();
+        curl::mock_response(json_encode(['status' => 'pending', 'message' => '']));
+        $connector->connect('Jane Admin', 'jane@school.example');
+        $DB->delete_records('lti_types');
+
+        try {
+            $connector->check_status();
+            $this->fail('Expected a moodle_exception.');
+        } catch (moodle_exception $exception) {
+            $this->assertSame('errornotprovisioned', $exception->errorcode);
+        }
+        $this->assertSame('', $connector->last_status());
+    }
+
+    /**
+     * With the External tool activity disabled, teachers could not add Odea,
+     * so Connect stops before it sets anything up.
+     *
+     * Verifies ODEA-MOODLE-54.
+     */
+    public function test_odea_moodle_54_connect_refuses_a_site_without_the_external_tool_activity(): void {
+        global $CFG;
+        $this->resetAfterTest();
+        $CFG->forced_plugin_settings['local_odea'] = ['baseurl' => 'https://backend.odea.example'];
+        \core\plugininfo\mod::enable_plugin('lti', 0);
+        $connector = new connector();
+
+        try {
+            $connector->connect('Jane Admin', 'jane@school.example');
+            $this->fail('Expected a moodle_exception.');
+        } catch (moodle_exception $exception) {
+            $this->assertSame('errorltidisabled', $exception->errorcode);
+        }
+        $this->assertFalse($connector->has_token());
+    }
+
+    /**
+     * The page says when Odea last answered: never before the first accepted
+     * report, and at the time of each one after.
+     *
+     * Verifies ODEA-MOODLE-57.
+     */
+    public function test_odea_moodle_57_connect_and_check_status_record_when_odea_answered(): void {
+        global $CFG;
+        $this->resetAfterTest();
+        $CFG->forced_plugin_settings['local_odea'] = ['baseurl' => 'https://backend.odea.example'];
+        $connector = new connector();
+        $this->assertSame(0, $connector->last_status_time());
+
+        $before = time();
+        curl::mock_response(json_encode(['status' => 'pending', 'message' => '']));
+        $connector->connect('Jane Admin', 'jane@school.example');
+        $this->assertGreaterThanOrEqual($before, $connector->last_status_time());
+
+        set_config('statustime', 1, 'local_odea');
+        curl::mock_response(json_encode(['status' => 'pending', 'message' => '']));
+        $connector->check_status();
+        $this->assertGreaterThanOrEqual($before, $connector->last_status_time());
+    }
 }

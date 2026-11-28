@@ -49,11 +49,20 @@ final class provider_test extends provider_testcase {
         $this->assertSame('odea', $item->get_name());
 
         $fields = $item->get_privacy_fields();
-        $this->assertArrayHasKey('contactname', $fields);
-        $this->assertArrayHasKey('contactemail', $fields);
-        $this->assertArrayHasKey('platformurl', $fields);
-        $this->assertArrayHasKey('userfullname', $fields);
-        $this->assertArrayHasKey('useremail', $fields);
-        $this->assertArrayHasKey('userenrolments', $fields);
+        $this->assertSame([
+            'contactname',
+            'contactemail',
+            'platformurl',
+            'userid',
+            'userfullname',
+            'useremail',
+            'userroles',
+            'userenrolments',
+            'userprofile',
+            'coursecontent',
+        ], array_keys($fields));
+        foreach ($fields as $stringid) {
+            $this->assertTrue(get_string_manager()->string_exists($stringid, 'local_odea'));
+        }
     }
 }

@@ -44,7 +44,8 @@ $services = [
         ],
         'shortname' => 'local_odea',
         'enabled' => 0,
-        'restrictedusers' => 0,
+        // Only the service account may hold a token for it (classes/connector.php).
+        'restrictedusers' => 1,
         'downloadfiles' => 1,
         'uploadfiles' => 0,
     ],

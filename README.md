@@ -2,15 +2,30 @@
 
 Connects a Moodle site to [Odea](https://odea.education), a hosted learning platform
 built by Mouseion that answers students' questions from their own course materials.
-The plugin is free. It needs the external Odea service to do anything useful: it sets
-up the connection, and Odea does the rest.
+The plugin is free and open source. It needs the external Odea service to do anything
+useful: it sets up the connection, and Odea does the rest. See
+[Service and cost](#service-and-cost).
 
 - **Plugin type:** local plugin (`local_odea`), installed to `<moodle>/local/odea`.
 - **Supported Moodle versions:** 4.5 (LTS), 5.0, 5.1, 5.2 and 5.3. Every release is
-  tested on each of them with PHP 8.1 to 8.4 on PostgreSQL and MariaDB
+  tested on each of them, on the lowest and the highest PHP version that Moodle version
+  supports (PHP 8.1 to 8.4 across the five), on PostgreSQL and MariaDB
   (`.github/workflows/ci.yml`).
 - **Dependencies:** none beyond Moodle core. No API keys to enter, nothing to install
   on the server.
+
+## Service and cost
+
+The plugin costs nothing and is licensed under the GPL. Odea is a hosted service that
+Mouseion provides to institutions under an agreement: a site that connects is reviewed
+by Odea before it is activated, and using Odea with students needs that agreement. For
+pricing or a trial, see https://odea.education or write to support@mouseion.com.
+
+Odea's privacy policy is at https://odea.education/privacy.
+
+**Reviewing or evaluating the plugin.** No account, API key or credentials are needed.
+Send the address of your test site and the email domain of your test users to
+support@mouseion.com, and Odea approves the site the day you connect it.
 
 ## What it does
 
@@ -30,17 +45,24 @@ steps:
 
 Odea reviews every new site by hand before it is activated, usually within a working
 day. Until then the connect page reports **Almost there**, and launches from the site
-are refused. The page keeps showing what Odea last answered. Click **Check status** on
-it to ask again: once the site is approved it reports **Connected**.
+are refused. Odea emails the contact entered on the connect page once the site is
+approved. The page keeps showing what Odea last answered. Click **Check status** on
+it to ask again: once the site is approved it reports **Connected**. Check status sends
+the site address and the token again, not the contact, and changes nothing on the site.
 
 ## Requirements
 
 - Moodle 4.5 (LTS) through 5.3.
 - A site reachable from the internet over HTTPS. Odea fetches the site's LTI
   configuration and calls its web service itself, so a site on `localhost` or a private
-  network cannot complete the connection. Everything on the Moodle side is still set up.
+  network cannot connect.
 - Moodle installed at the root of its host (`https://moodle.example.edu`). A site in a
   subdirectory (`https://example.edu/moodle`) cannot connect yet.
+
+  The connect page checks these two before it changes anything, and says which one fails.
+
+- The External tool activity (`mod_lti`) enabled, which it is by default. The connect
+  page checks this too.
 - Users with an email address on the institution's own domain. Odea admits a launch only
   from the email domains approved for the institution.
 
@@ -64,15 +86,18 @@ Activity modules → External tool → Manage tools** and use **Restrict to cate
 
 ## Moodle settings it changes
 
-| Setting                        | Value                                          |
-| ------------------------------ | ---------------------------------------------- |
-| `enablewebservices`            | on                                             |
-| `webserviceprotocols`          | `rest` added                                   |
-| External service `local_odea`  | enabled. Installed with the plugin, off before |
-| User `odea-service`            | created, manual auth, not used to log in       |
-| Role `odeaws` (system context) | created and assigned to `odea-service` only    |
-| Web service token              | one permanent token for `odea-service`         |
-| LTI 1.3 tool **Odea**          | created, active, shown in the activity chooser |
+| Setting                                                    | Value                                                                        |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `enablewebservices`                                        | on                                                                           |
+| `webserviceprotocols`                                      | `rest` added                                                                 |
+| External service `local_odea`                              | enabled. Installed with the plugin, off before                               |
+| Authorised users of that service                           | `odea-service` only                                                          |
+| User `odea-service`                                        | created with web services authentication, which refuses every password login |
+| Role `odeaws` (system context)                             | created and assigned to `odea-service` only                                  |
+| Web service token                                          | one permanent token for `odea-service`                                       |
+| LTI 1.3 tool **Odea**                                      | created, active, shown in the activity chooser                               |
+| Plugin settings `toolid`, `roleid`, `status`, `statustime` | the ids of the tool and role it created, Odea's last answer and when it came |
+| Plugin settings `enabledwebservices`, `enabledrest`        | set when this plugin switched on web services or REST                        |
 
 The tool's settings: launch in a new window, send the user's name and email, no
 grades returned to Moodle, no content-item selection.
@@ -84,8 +109,11 @@ the plugin's own **Site connected to Odea** and **Connecting site to Odea failed
 read Odea makes afterwards is logged by Moodle as a web service call by `odea-service`.
 
 Uninstalling the plugin removes all of the above: the token, the service, the service
-account, the role and the Odea LTI tool. Web services and REST stay enabled, since other
-plugins may rely on them.
+account, the role and the Odea LTI tool. Odea activities already in courses stop opening
+once the tool is gone. Web services and REST are switched off again when this plugin
+switched them on, no other external service is enabled and the mobile app is off.
+Otherwise they stay on. A tool an administrator registered for Odea by hand, or a role they created
+under the name `odeaws`, is used by the plugin and left in place when it is uninstalled.
 
 ## Roles and capabilities
 
@@ -129,7 +157,8 @@ no write functions.
 **When an administrator connects the site**, the plugin sends: the site URL, the LTI
 client id and deployment id, the web service token, the plugin version, and the name and
 work email typed into the connect form. Odea uses them to verify the site, to identify it
-on LTI launches, and to contact the person responsible for the installation.
+on LTI launches, and to contact the person responsible for the installation. **Check
+status** sends the same without the name and the email.
 
 **When a user opens Odea**, Moodle sends a standard LTI 1.3 launch. Odea reads the user's
 LTI id, email, roles and the course id. It uses the email to find or create the user's
@@ -148,6 +177,11 @@ Odea account and the course id to find the course.
 
 Odea downloads the files of the courses a teacher connects. It reads no grades,
 submissions, forum posts, messages or logs.
+
+The table lists what Odea uses. Moodle's two user functions return more with each user
+than Odea asks for, such as the username, the profile picture address, the city and the
+country, depending on the site's user policies. The service has no way to leave those
+fields out, so the privacy declaration names them too.
 
 The plugin itself stores no personal data. `classes/privacy/provider.php` declares the
 data sent to Odea under the Moodle Privacy API.
@@ -183,7 +217,8 @@ make release
 Produces `local_odea-<release>.zip` (the version from `version.php`) with a top-level
 `odea/` folder, excluding dev-only files (`vendor/`, `.composer/`, `composer.*`,
 `phpcs.xml`, `phpstan.neon`, `tools/`, `Makefile`, `.github/`). Verify its contents with
-`unzip -l local_odea-<release>.zip` before uploading it anywhere.
+`unzip -l local_odea-<release>.zip` before uploading it anywhere. `docs/` is left out as
+well: the specification is in the repository, not in the ZIP.
 
 ## Support and bug tracker
 

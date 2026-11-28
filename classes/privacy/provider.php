@@ -30,22 +30,22 @@ use context;
 /**
  * Privacy provider.
  *
- * The plugin stores no personal data of its own — the connect page keeps
- * nothing in the database beyond the plugin's own settings (the backend
- * URL) and the site-wide service account, which is a synthetic account
- * created by the plugin, not a natural person. It does, however:
+ * The plugin stores no personal data of its own: it has no tables, and the
+ * service account it creates is a synthetic account, not a natural person.
+ * It does, however:
  *
  * - send the administrator's own name and work email, entered on the
  *   connect page, to the Odea backend as the registration contact, along
  *   with technical identifiers for this Moodle site;
- * - mint a permanent web service token that lets Odea read enrolled users'
- *   full name, email address and course enrolments through the dedicated
- *   service (db/services.php), for as long
- *   as the site stays connected; and
+ * - mint a permanent web service token that lets Odea read, through the
+ *   dedicated service (db/services.php), enrolled users' ids, names, email
+ *   addresses, roles and course enrolments, and the contents and files of
+ *   courses, for as long as the site stays connected; and
  * - register an LTI 1.3 tool with `sendname`/`sendemailaddr` on, so a
- *   user's full name and email are also sent to Odea on every LTI launch.
+ *   user's id, full name, email and roles are also sent to Odea on every
+ *   LTI launch.
  *
- * All three are declared below as external location links. Since nothing
+ * All three are declared below as one external location link. Since nothing
  * is stored in any context tied to a user *on this site*, every
  * request-handling method below is a no-op — the same shape Moodle core
  * uses for external-only data (e.g. block_tag_flickr).
@@ -70,9 +70,13 @@ class provider implements
             'contactname' => 'privacy:metadata:odea:contactname',
             'contactemail' => 'privacy:metadata:odea:contactemail',
             'platformurl' => 'privacy:metadata:odea:platformurl',
+            'userid' => 'privacy:metadata:odea:userid',
             'userfullname' => 'privacy:metadata:odea:userfullname',
             'useremail' => 'privacy:metadata:odea:useremail',
+            'userroles' => 'privacy:metadata:odea:userroles',
             'userenrolments' => 'privacy:metadata:odea:userenrolments',
+            'userprofile' => 'privacy:metadata:odea:userprofile',
+            'coursecontent' => 'privacy:metadata:odea:coursecontent',
         ], 'privacy:metadata:odea');
 
         return $collection;

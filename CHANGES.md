@@ -2,6 +2,51 @@
 
 All notable changes to `local_odea` are documented here.
 
+## 0.2.8 (2026-11-27)
+
+- **Check status** now only asks Odea for the status. It no longer asks for a name and an
+  email, sends no contact details and changes nothing on the site. Before, it ran the
+  whole connect again.
+- The connect page refuses a site Odea cannot reach before it changes anything: a site
+  that is not served over HTTPS, is in a subdirectory, or is on `localhost` or a private
+  address. Before, the site was set up in full and Odea refused it afterwards.
+- The connect form is a standard Moodle form. A wrong email address is reported at the
+  field and what was typed stays, an expired session says so, and reloading the page
+  after connecting no longer connects again.
+- A status other than "waiting for approval" or "active" is no longer shown as waiting.
+- A site Odea refuses when asked for its status is shown as refused, with the reason on
+  reconnect. Before, the page kept saying it waited for approval.
+- The page shows when Odea last answered, and its browser title names what it does.
+- Connect stops when the External tool activity is disabled, since teachers could not add
+  Odea then.
+- The pending status says that Odea emails the contact once the site is approved.
+- The "could not reach Odea" message no longer points at a server URL setting, which
+  0.2.7 removed. It names Moodle's HTTP security settings.
+- The Odea web service is restricted to authorised users, and the service account is the
+  only one authorised. Before, any user allowed to create web service tokens could create
+  one for it. Upgrading authorises the service account of a site that is already connected.
+- The service account `odea-service` uses web services authentication, so it cannot log
+  in with a password. Before, it used manual authentication with a random password.
+  Upgrading moves the account of a site that is already connected. Its token keeps working.
+- Uninstalling switches web services and REST off again when this plugin switched them
+  on, no other external service is enabled and the mobile app is off. A site connected with an earlier release
+  keeps them on, since the plugin did not record who switched them on.
+- The privacy declaration now also names users' ids, roles and other profile fields, and
+  course content.
+- Uninstalling removes only the LTI tool and the role this plugin created. A tool an
+  administrator registered for Odea by hand, or a role they made under the same name,
+  stays. Upgrading records the tool and role of a site connected with an earlier release.
+- Uninstalling uses `\core\user::delete_user()` on Moodle 5.3, where `user_delete_user()`
+  is deprecated, and no longer fails when the External tool activity is not installed.
+- The Odea tool has an icon and a description written for teachers. A tool created by an
+  earlier release keeps its description and has no icon.
+- The README states that Odea is a service under an agreement, links its privacy policy,
+  says how a reviewer gets a test site approved, and describes the tested PHP versions
+  as they are.
+- Added tests: the form's validation, the refusals, Check status, the upgrade step, and
+  Moodle's automated accessibility check of the connect page.
+- Maturity is now stable.
+
 ## 0.2.7 (2026-11-18)
 
 - The plugin now adds one entry under Site administration → Plugins → Local plugins,

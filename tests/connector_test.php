@@ -264,4 +264,117 @@ final class connector_test extends advanced_testcase {
         $this->assertNotContains('\\core\\event\\webservice_token_created', $fired);
         $this->assertSame($configrows, $DB->count_records('config_log'));
     }
+
+    /**
+     * A site connected with a release that did not record what it created gets
+     * its role and tool recorded by the upgrade, so uninstalling still removes them.
+     *
+     * Verifies ODEA-MOODLE-52.
+     */
+    public function test_odea_moodle_52_upgrade_records_the_role_and_tool_of_an_earlier_release(): void {
+        global $CFG, $DB;
+        require_once($CFG->libdir . '/upgradelib.php');
+        require_once($CFG->dirroot . '/local/odea/db/upgrade.php');
+        $this->resetAfterTest();
+        $site = $this->provision();
+        unset_config(connector::ROLE_CONFIG, 'local_odea');
+        unset_config(connector::TOOL_CONFIG, 'local_odea');
+        // The savepoint refuses to move a plugin to the version it is already at.
+        set_config('version', 2026111800, 'local_odea');
+
+        $this->assertTrue(xmldb_local_odea_upgrade(2026111800));
+
+        $this->assertSame($site->toolid, get_config('local_odea', connector::TOOL_CONFIG));
+        $this->assertEquals(
+            $DB->get_field('role', 'id', ['shortname' => 'odeaws']),
+            get_config('local_odea', connector::ROLE_CONFIG)
+        );
+    }
+
+    /**
+     * The service answers only its authorised users, and the service account is
+     * the one user authorised. A second run authorises nobody else and nobody twice.
+     *
+     * Verifies ODEA-MOODLE-58.
+     */
+    public function test_odea_moodle_58_only_the_service_account_may_call_the_service(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->provision();
+        $this->provision();
+
+        $service = $DB->get_record('external_services', ['shortname' => 'local_odea'], '*', MUST_EXIST);
+        $this->assertEquals(1, $service->restrictedusers);
+        $authorised = $DB->get_records('external_services_users', ['externalserviceid' => $service->id]);
+        $this->assertCount(1, $authorised);
+        $this->assertEquals(
+            $DB->get_field('user', 'id', ['username' => 'odea-service']),
+            reset($authorised)->userid
+        );
+    }
+
+    /**
+     * A site connected with a release whose service was open to every user gets
+     * its service account authorised by the upgrade, so its token keeps working
+     * once the service is restricted.
+     *
+     * Verifies ODEA-MOODLE-59.
+     */
+    public function test_odea_moodle_59_upgrade_authorises_the_service_account_of_an_earlier_release(): void {
+        global $CFG, $DB;
+        require_once($CFG->libdir . '/upgradelib.php');
+        require_once($CFG->dirroot . '/local/odea/db/upgrade.php');
+        $this->resetAfterTest();
+        $this->provision();
+        $DB->delete_records('external_services_users');
+        // The savepoint refuses to move a plugin to the version it is already at.
+        set_config('version', 2026111800, 'local_odea');
+
+        $this->assertTrue(xmldb_local_odea_upgrade(2026111800));
+
+        $this->assertSame(1, $DB->count_records('external_services_users', [
+            'userid' => $DB->get_field('user', 'id', ['username' => 'odea-service']),
+        ]));
+    }
+
+    /**
+     * The service account has the authentication method that refuses every password
+     * login, and Moodle accepts its token through the check a file download goes through.
+     *
+     * Verifies ODEA-MOODLE-60.
+     */
+    public function test_odea_moodle_60_service_account_cannot_log_in_and_its_token_is_accepted(): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/webservice/lib.php');
+        $this->resetAfterTest();
+        $site = $this->provision();
+
+        $this->assertSame('webservice', $DB->get_field('user', 'auth', ['username' => 'odea-service']));
+        $authenticated = (new \webservice())->authenticate_user($site->wstoken);
+        $this->assertSame('odea-service', $authenticated['user']->username);
+    }
+
+    /**
+     * A site connected with a release that created the service account with manual
+     * authentication gets it moved by the upgrade, and its token is still accepted.
+     *
+     * Verifies ODEA-MOODLE-61.
+     */
+    public function test_odea_moodle_61_upgrade_stops_the_service_account_of_an_earlier_release_logging_in(): void {
+        global $CFG, $DB;
+        require_once($CFG->libdir . '/upgradelib.php');
+        require_once($CFG->dirroot . '/local/odea/db/upgrade.php');
+        require_once($CFG->dirroot . '/webservice/lib.php');
+        $this->resetAfterTest();
+        $site = $this->provision();
+        $DB->set_field('user', 'auth', 'manual', ['username' => 'odea-service']);
+        // The savepoint refuses to move a plugin to the version it is already at.
+        set_config('version', 2026112700, 'local_odea');
+
+        $this->assertTrue(xmldb_local_odea_upgrade(2026112700));
+
+        $this->assertSame('webservice', $DB->get_field('user', 'auth', ['username' => 'odea-service']));
+        $authenticated = (new \webservice())->authenticate_user($site->wstoken);
+        $this->assertSame('odea-service', $authenticated['user']->username);
+    }
 }

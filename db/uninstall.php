@@ -25,7 +25,8 @@
 declare(strict_types=1);
 
 /**
- * Removes the token, service, service account, role and LTI tool.
+ * Removes the token, service and service account, and the role and LTI tool this plugin created,
+ * and switches off the web services this plugin switched on.
  *
  * @return bool
  */
@@ -40,6 +41,23 @@ function xmldb_local_odea_uninstall(): bool {
         \core\event\webservice_service_deleted::create(['objectid' => $serviceid])->trigger();
     }
 
+    // Web services and REST, when this plugin switched them on and no service is left to call.
+    // The mobile app's service row is enabled on a new site also while the app is switched off.
+    $hasotherservice = !empty($CFG->enablemobilewebservice) || $DB->record_exists_select(
+        'external_services',
+        'enabled = 1 AND (shortname IS NULL OR shortname <> ?)',
+        [MOODLE_OFFICIAL_MOBILE_SERVICE]
+    );
+    if (!$hasotherservice) {
+        $protocols = empty($CFG->webserviceprotocols) ? [] : explode(',', $CFG->webserviceprotocols);
+        if (get_config('local_odea', \local_odea\connector::ENABLED_REST_CONFIG) && in_array('rest', $protocols, true)) {
+            set_config('webserviceprotocols', implode(',', array_diff($protocols, ['rest'])), null, true);
+        }
+        if (get_config('local_odea', \local_odea\connector::ENABLED_WEBSERVICES_CONFIG)) {
+            set_config('enablewebservices', 0, null, true);
+        }
+    }
+
     // The service account.
     $serviceuser = $DB->get_record('user', [
         'username' => 'odea-service',
@@ -47,23 +65,27 @@ function xmldb_local_odea_uninstall(): bool {
         'deleted' => 0,
     ]);
     if ($serviceuser) {
-        require_once($CFG->dirroot . '/user/lib.php');
-        user_delete_user($serviceuser);
+        // Moodle 5.3 deprecated user_delete_user(); 4.5 to 5.2 have no replacement.
+        if ((int) $CFG->branch >= 503) {
+            \core\user::delete_user($serviceuser);
+        } else {
+            require_once($CFG->dirroot . '/user/lib.php');
+            user_delete_user($serviceuser);
+        }
     }
 
-    // The role.
-    $roleid = (int) $DB->get_field('role', 'id', ['shortname' => 'odeaws']);
-    if ($roleid) {
+    // The role and the LTI tool, when this plugin created them. One an administrator
+    // made by hand under the same name or for the same Odea address stays.
+    $roleid = (int) get_config('local_odea', \local_odea\connector::ROLE_CONFIG);
+    if ($roleid && $DB->record_exists('role', ['id' => $roleid, 'shortname' => 'odeaws'])) {
         delete_role($roleid);
     }
 
-    // The LTI tool. An empty domain would match tools that are not Odea's.
-    require_once($CFG->dirroot . '/mod/lti/locallib.php');
-    $tooldomain = (new \local_odea\connector())->tool_domain();
-    if ($tooldomain !== '') {
-        $tools = $DB->get_records('lti_types', ['tooldomain' => $tooldomain], '', 'id');
-        foreach ($tools as $tool) {
-            lti_delete_type((int) $tool->id);
+    $toolid = (int) get_config('local_odea', \local_odea\connector::TOOL_CONFIG);
+    if ($toolid && \core\component::get_plugin_directory('mod', 'lti') !== null) {
+        require_once($CFG->dirroot . '/mod/lti/locallib.php');
+        if ($DB->record_exists('lti_types', ['id' => $toolid])) {
+            lti_delete_type($toolid);
         }
     }
 
