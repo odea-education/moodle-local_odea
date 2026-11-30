@@ -377,4 +377,65 @@ final class connector_test extends advanced_testcase {
         $authenticated = (new \webservice())->authenticate_user($site->wstoken);
         $this->assertSame('odea-service', $authenticated['user']->username);
     }
+
+    /**
+     * Connect enables web services authentication on a site where it is off, records that
+     * it did, and the REST server then accepts the service account's token.
+     *
+     * Verifies ODEA-MOODLE-64.
+     */
+    public function test_odea_moodle_64_connect_enables_web_services_authentication(): void {
+        global $CFG;
+        require_once($CFG->dirroot . '/webservice/lib.php');
+        $this->resetAfterTest();
+        set_config('auth', 'email');
+        \core\plugininfo\auth::enable_plugin('webservice', 0);
+        $this->assertFalse(is_enabled_auth('webservice'));
+
+        $site = $this->provision();
+
+        $this->assertTrue(is_enabled_auth('webservice'));
+        $this->assertSame('1', get_config('local_odea', connector::ENABLED_AUTH_CONFIG));
+        $authenticated = (new \webservice())->authenticate_user($site->wstoken);
+        $this->assertSame('odea-service', $authenticated['user']->username);
+    }
+
+    /**
+     * Connect leaves web services authentication that was already enabled alone and does
+     * not record it as its own.
+     *
+     * Verifies ODEA-MOODLE-64.
+     */
+    public function test_odea_moodle_64_connect_keeps_web_services_authentication_that_was_on(): void {
+        $this->resetAfterTest();
+        \core\plugininfo\auth::enable_plugin('webservice', 1);
+
+        $this->provision();
+
+        $this->assertTrue(is_enabled_auth('webservice'));
+        $this->assertFalse(get_config('local_odea', connector::ENABLED_AUTH_CONFIG));
+    }
+
+    /**
+     * A site upgraded to 0.2.8, whose service account uses web services authentication while
+     * the method is disabled, gets it enabled by the upgrade.
+     *
+     * Verifies ODEA-MOODLE-65.
+     */
+    public function test_odea_moodle_65_upgrade_enables_web_services_authentication_for_a_connected_site(): void {
+        global $CFG;
+        require_once($CFG->libdir . '/upgradelib.php');
+        require_once($CFG->dirroot . '/local/odea/db/upgrade.php');
+        $this->resetAfterTest();
+        $this->provision();
+        \core\plugininfo\auth::enable_plugin('webservice', 0);
+        unset_config(connector::ENABLED_AUTH_CONFIG, 'local_odea');
+        // The savepoint refuses to move a plugin to the version it is already at.
+        set_config('version', 2026112800, 'local_odea');
+
+        $this->assertTrue(xmldb_local_odea_upgrade(2026112800));
+
+        $this->assertTrue(is_enabled_auth('webservice'));
+        $this->assertSame('1', get_config('local_odea', connector::ENABLED_AUTH_CONFIG));
+    }
 }

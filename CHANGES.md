@@ -2,6 +2,14 @@
 
 All notable changes to `local_odea` are documented here.
 
+## 0.2.9 (2026-11-30)
+
+- Connecting enables web services authentication when it is off. The service account
+  uses it since 0.2.8, and Moodle refused the account's token while it was disabled, so
+  connecting failed with "The web service token was rejected by this Moodle site".
+  Upgrading enables it for a site that is already connected. Uninstalling disables it
+  again when the plugin enabled it and no other account uses it.
+
 ## 0.2.8 (2026-11-27)
 
 - **Check status** now only asks Odea for the status. It no longer asks for a name and an

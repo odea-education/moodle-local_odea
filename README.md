@@ -86,18 +86,19 @@ Activity modules → External tool → Manage tools** and use **Restrict to cate
 
 ## Moodle settings it changes
 
-| Setting                                                    | Value                                                                        |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `enablewebservices`                                        | on                                                                           |
-| `webserviceprotocols`                                      | `rest` added                                                                 |
-| External service `local_odea`                              | enabled. Installed with the plugin, off before                               |
-| Authorised users of that service                           | `odea-service` only                                                          |
-| User `odea-service`                                        | created with web services authentication, which refuses every password login |
-| Role `odeaws` (system context)                             | created and assigned to `odea-service` only                                  |
-| Web service token                                          | one permanent token for `odea-service`                                       |
-| LTI 1.3 tool **Odea**                                      | created, active, shown in the activity chooser                               |
-| Plugin settings `toolid`, `roleid`, `status`, `statustime` | the ids of the tool and role it created, Odea's last answer and when it came |
-| Plugin settings `enabledwebservices`, `enabledrest`        | set when this plugin switched on web services or REST                        |
+| Setting                                                            | Value                                                                              |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| `enablewebservices`                                                | on                                                                                 |
+| `webserviceprotocols`                                              | `rest` added                                                                       |
+| External service `local_odea`                                      | enabled. Installed with the plugin, off before                                     |
+| Authorised users of that service                                   | `odea-service` only                                                                |
+| User `odea-service`                                                | created with web services authentication, which refuses every password login       |
+| Authentication plugin **Web services authentication**              | enabled, so Moodle accepts the service account's token                             |
+| Role `odeaws` (system context)                                     | created and assigned to `odea-service` only                                        |
+| Web service token                                                  | one permanent token for `odea-service`                                             |
+| LTI 1.3 tool **Odea**                                              | created, active, shown in the activity chooser                                     |
+| Plugin settings `toolid`, `roleid`, `status`, `statustime`         | the ids of the tool and role it created, Odea's last answer and when it came       |
+| Plugin settings `enabledwebservices`, `enabledrest`, `enabledauth` | set when this plugin switched on web services, REST or web services authentication |
 
 The tool's settings: launch in a new window, send the user's name and email, no
 grades returned to Moodle, no content-item selection.
@@ -112,7 +113,8 @@ Uninstalling the plugin removes all of the above: the token, the service, the se
 account, the role and the Odea LTI tool. Odea activities already in courses stop opening
 once the tool is gone. Web services and REST are switched off again when this plugin
 switched them on, no other external service is enabled and the mobile app is off.
-Otherwise they stay on. A tool an administrator registered for Odea by hand, or a role they created
+Otherwise they stay on. Web services authentication is disabled again when this plugin
+enabled it and no other account uses it. A tool an administrator registered for Odea by hand, or a role they created
 under the name `odeaws`, is used by the plugin and left in place when it is uninstalled.
 
 ## Roles and capabilities

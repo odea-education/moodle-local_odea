@@ -74,6 +74,15 @@ function xmldb_local_odea_uninstall(): bool {
         }
     }
 
+    // Web services authentication, when this plugin enabled it and no other account uses it.
+    $hasotherwsuser = $DB->record_exists_select(
+        'user',
+        "auth = 'webservice' AND deleted = 0 AND username <> 'odea-service'"
+    );
+    if (get_config('local_odea', \local_odea\connector::ENABLED_AUTH_CONFIG) && !$hasotherwsuser) {
+        \core\plugininfo\auth::enable_plugin('webservice', 0);
+    }
+
     // The role and the LTI tool, when this plugin created them. One an administrator
     // made by hand under the same name or for the same Odea address stays.
     $roleid = (int) get_config('local_odea', \local_odea\connector::ROLE_CONFIG);

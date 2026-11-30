@@ -78,6 +78,9 @@ class connector {
     /** @var string Plugin config key set when this plugin added REST to the enabled protocols. */
     public const ENABLED_REST_CONFIG = 'enabledrest';
 
+    /** @var string Plugin config key set when this plugin enabled web services authentication. */
+    public const ENABLED_AUTH_CONFIG = 'enabledauth';
+
     /** @var int Seconds to wait for the Odea backend to answer the install report. */
     private const REPORT_TIMEOUT_SECONDS = 10;
 
@@ -205,6 +208,7 @@ class connector {
         $this->enable_webservices();
         $service = $this->enable_service();
         $serviceuser = $this->ensure_service_user();
+        self::enable_webservice_auth();
         $this->ensure_role($serviceuser);
         self::authorise_service_user((int) $service->id, (int) $serviceuser->id);
         $token = $this->ensure_token($service, $serviceuser);
@@ -228,6 +232,19 @@ class connector {
         }
         require_once($CFG->dirroot . '/webservice/lib.php');
         (new \webservice())->add_ws_authorised_user((object) $authorisation);
+    }
+
+    /**
+     * Enables web services authentication, which the service account uses. Moodle refuses
+     * the token of an account whose authentication method is disabled. Remembered, so
+     * uninstalling can switch it off again.
+     */
+    public static function enable_webservice_auth(): void {
+        if (in_array('webservice', get_enabled_auth_plugins(), true)) {
+            return;
+        }
+        \core\plugininfo\auth::enable_plugin('webservice', 1);
+        set_config(self::ENABLED_AUTH_CONFIG, 1, 'local_odea');
     }
 
     /**

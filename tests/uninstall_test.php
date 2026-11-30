@@ -172,4 +172,61 @@ final class uninstall_test extends advanced_testcase {
         $this->assertNotEmpty($CFG->enablewebservices);
         $this->assertContains('rest', explode(',', $CFG->webserviceprotocols));
     }
+
+    /**
+     * Web services authentication, enabled by Connect, is disabled again by the uninstall hook.
+     *
+     * Verifies ODEA-MOODLE-66.
+     */
+    public function test_odea_moodle_66_uninstall_disables_the_web_services_authentication_connect_enabled(): void {
+        global $CFG;
+        $this->resetAfterTest();
+        $CFG->forced_plugin_settings['local_odea'] = ['baseurl' => 'https://backend.odea.example'];
+        \core\plugininfo\auth::enable_plugin('webservice', 0);
+        (new connector())->provision_site();
+        $this->assertTrue(is_enabled_auth('webservice'));
+
+        require_once($CFG->dirroot . '/local/odea/db/uninstall.php');
+        $this->assertTrue(xmldb_local_odea_uninstall());
+
+        $this->assertFalse(is_enabled_auth('webservice'));
+    }
+
+    /**
+     * Web services authentication stays enabled when it was on before Connect, or when
+     * another account uses it.
+     *
+     * Verifies ODEA-MOODLE-67.
+     */
+    public function test_odea_moodle_67_uninstall_leaves_web_services_authentication_another_account_uses(): void {
+        global $CFG;
+        $this->resetAfterTest();
+        $CFG->forced_plugin_settings['local_odea'] = ['baseurl' => 'https://backend.odea.example'];
+        \core\plugininfo\auth::enable_plugin('webservice', 0);
+        (new connector())->provision_site();
+        $this->getDataGenerator()->create_user(['auth' => 'webservice']);
+
+        require_once($CFG->dirroot . '/local/odea/db/uninstall.php');
+        $this->assertTrue(xmldb_local_odea_uninstall());
+
+        $this->assertTrue(is_enabled_auth('webservice'));
+    }
+
+    /**
+     * Web services authentication that was enabled before Connect stays enabled.
+     *
+     * Verifies ODEA-MOODLE-67.
+     */
+    public function test_odea_moodle_67_uninstall_leaves_web_services_authentication_that_was_on(): void {
+        global $CFG;
+        $this->resetAfterTest();
+        $CFG->forced_plugin_settings['local_odea'] = ['baseurl' => 'https://backend.odea.example'];
+        \core\plugininfo\auth::enable_plugin('webservice', 1);
+        (new connector())->provision_site();
+
+        require_once($CFG->dirroot . '/local/odea/db/uninstall.php');
+        $this->assertTrue(xmldb_local_odea_uninstall());
+
+        $this->assertTrue(is_enabled_auth('webservice'));
+    }
 }

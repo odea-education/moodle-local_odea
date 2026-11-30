@@ -74,5 +74,20 @@ function xmldb_local_odea_upgrade($oldversion): bool {
         upgrade_plugin_savepoint(true, 2026112800, 'local', 'odea');
     }
 
+    if ($oldversion < 2026113000) {
+        // 0.2.8 moved the service account to web services authentication without enabling
+        // it, and Moodle refuses the token of an account whose method is disabled.
+        $usesauth = $DB->record_exists('user', [
+            'username' => 'odea-service',
+            'mnethostid' => $CFG->mnet_localhost_id,
+            'auth' => 'webservice',
+            'deleted' => 0,
+        ]);
+        if ($usesauth) {
+            \local_odea\connector::enable_webservice_auth();
+        }
+        upgrade_plugin_savepoint(true, 2026113000, 'local', 'odea');
+    }
+
     return true;
 }
